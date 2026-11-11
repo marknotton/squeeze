@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Squeeze",
+  "version": "../package.json",
+  "identifier": "studio.yello.squeeze",
+  "build": {
+    "beforeDevCommand": "yarn dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "yarn build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Squeeze",
+        "width": 560,
+        "height": 680,
+        "minWidth": 480,
+        "minHeight": 400,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "titleBarStyle": "Overlay"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/gifsicle"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v", "3gp", "ogv", "ts", "mts", "m2ts", "vob", "rmvb", "rm"],
+        "name": "Video",
+        "description": "Video File",
+        "role": "Viewer",
+        "mimeType": "video/webm"
+      },
+      {
+        "ext": ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tiff", "tif"],
+        "name": "Image",
+        "description": "Image File",
+        "role": "Viewer",
+        "mimeType": "image/avif"
+      }
+    ]
+  }
+}

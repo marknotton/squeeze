@@ -1,0 +1,22 @@
+# OS / editor
+.DS_Store
+._*
+.claude/settings.local.json
+.headroom/
+
+# Dependencies and build output
+node_modules/
+dist/
+target/
+.yarn/install-state.gz
+*.tsbuildinfo
+
+# Downloaded/built sidecar binaries (scripts/download-ffmpeg.sh, build-gifsicle.sh)
+src-tauri/binaries/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
