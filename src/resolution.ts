@@ -51,6 +51,13 @@ export function resolutionLabel(r: Resolution): string | null {
   return null
 }
 
+/** Filename-safe tag for the suggested suffix, e.g. "-720p" or "-50pct". Empty for original. */
+export function resolutionSlug(r: Resolution): string {
+  if (r.mode === "height") return `-${r.value}p`
+  if (r.mode === "percent") return `-${String(r.value).replace(".", "_")}pct`
+  return ""
+}
+
 /**
  * Output dimensions for an image. "Height" sets the shorter side (so a portrait
  * photo at 1080p becomes 1080 wide), matching how video resolutions are named.

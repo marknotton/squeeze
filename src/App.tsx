@@ -8,7 +8,7 @@ import { getVersion } from "@tauri-apps/api/app"
 import logo from "./assets/logo.png"
 import { compressImage, FORMAT_EXT, type ImageFormat } from "./imageProcessor"
 import { ImageIcon, VideoIcon, GifIcon } from "./icons"
-import { DEFAULT_RESOLUTION, resolutionLabel, toResolution, type ResolutionSettings } from "./resolution"
+import { DEFAULT_RESOLUTION, resolutionLabel, resolutionSlug, toResolution, type ResolutionSettings } from "./resolution"
 import { ResolutionFields } from "./ResolutionFields"
 
 // ── Job types ─────────────────────────────────────────────────────────────────
@@ -324,12 +324,19 @@ export default function App() {
   const [errorLog, setErrorLog]               = useState<ErrorLogEntry[]>([])
   const [globalQuality, setGlobalQuality]     = useState(75)
   const [format, setFormat]                   = useState<ImageFormat>("jpeg")
-  const [suffix, setSuffix]                   = useState("-compressed")
+  // null = not edited by hand yet, so the suffix follows the chosen size.
+  const [customSuffix, setCustomSuffix]       = useState<string | null>(null)
   const [gifOptions, setGifOptions]           = useState<GifSettings>(DEFAULT_GIF_SETTINGS)
   const [resolution, setResolution]           = useState<ResolutionSettings>(DEFAULT_RESOLUTION)
   const [outputPreview, setOutputPreview]     = useState<Map<string, OutputPreview>>(new Map())
   const [overwriteConfirm, setOverwriteConfirm] = useState<number | null>(null)
   const [version, setVersion]                 = useState("")
+
+  // ── Suggested suffix ────────────────────────────────────────────────────────
+  // "-compressed" becomes "-480p-compressed" / "-50pct-compressed" while a size
+  // is set, until the user types their own suffix. GIF jobs have no Size option.
+  const sizeSlug = jobType === "video-to-gif" ? "" : resolutionSlug(toResolution(resolution))
+  const suffix = customSuffix ?? `${sizeSlug}-compressed`
 
   const pendingJobs = useRef<Map<string, (ok: boolean) => void>>(new Map())
   const cancelledJobs = useRef<Set<string>>(new Set())
@@ -776,7 +783,7 @@ export default function App() {
                       disabled={converting}
                       placeholder="(none)"
                       aria-describedby="suffix-desc"
-                      onChange={(e) => setSuffix(e.target.value)}
+                      onChange={(e) => setCustomSuffix(e.target.value)}
                     />
                   </div>
                   <span id="suffix-desc" className="options-field-desc">
