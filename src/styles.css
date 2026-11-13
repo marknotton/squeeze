@@ -233,6 +233,31 @@ body { background: var(--bg); }
   gap: 4px;
 }
 
+/* Rows that sit under a labelled row line up with its controls (label 48px + gap 8px) */
+.options-field--indented { padding-left: 56px; }
+
+/* ── Resolution number box ───────────────────────────────────── */
+.resolution-input {
+  width: 64px;
+  flex-shrink: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.resolution-input:disabled { opacity: .45; cursor: not-allowed; }
+
+.resolution-unit {
+  font-size: 11px;
+  color: var(--text-2);
+  flex-shrink: 0;
+  width: 10px;
+}
+
 .options-field-desc {
   font-size: 11px;
   color: var(--text-3);

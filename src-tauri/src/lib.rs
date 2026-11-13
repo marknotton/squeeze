@@ -50,8 +50,55 @@ fn quality_to_crf(quality: u8) -> u32 {
     (18.0 + (1.0 - q) * 22.0).round() as u32
 }
 
+// ── Output resolution ─────────────────────────────────────────────────────────
+
+/// Target output size for video jobs, chosen next to the quality slider.
+/// Arrives from the frontend as `{ mode: "height", value: 720 }` etc.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+enum Resolution {
+    /// Keep the source dimensions (only rounded down to even for yuv420p).
+    Original,
+    /// Set the *shorter* side to `value` px ("720p"), so portrait clips get
+    /// 720×1280 rather than 405×720. Larger than the source upscales.
+    Height { value: u32 },
+    /// Scale both sides by `value` percent (50 halves, 200 doubles).
+    Percent { value: f64 },
+}
+
+/// Smallest/largest values accepted from the UI. Anything outside is clamped
+/// rather than rejected so a stray typed value can't fail a whole batch.
+const MIN_HEIGHT: u32 = 16;
+const MAX_HEIGHT: u32 = 8640;
+const MIN_PERCENT: f64 = 1.0;
+const MAX_PERCENT: f64 = 400.0;
+
+/// Build the ffmpeg `scale` filter for a resolution choice.
+/// Aspect ratio is always preserved and both sides stay even, which libx264
+/// needs for yuv420p. Lanczos keeps detail when downscaling and limits
+/// blockiness when upscaling.
+fn scale_filter(resolution: &Resolution) -> String {
+    match resolution {
+        Resolution::Original => "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
+        Resolution::Height { value } => {
+            // Round the requested side to even; `-2` derives the other side
+            // from the aspect ratio and rounds it to even too.
+            let h = ((*value).clamp(MIN_HEIGHT, MAX_HEIGHT) / 2) * 2;
+            format!("scale='if(gte(iw,ih),-2,{h})':'if(gte(iw,ih),{h},-2)':flags=lanczos")
+        }
+        Resolution::Percent { value } => {
+            let p = if value.is_finite() { (*value).clamp(MIN_PERCENT, MAX_PERCENT) } else { 100.0 };
+            if (p - 100.0).abs() < f64::EPSILON {
+                return scale_filter(&Resolution::Original);
+            }
+            let f = format!("{:.4}", p / 100.0);
+            format!("scale='max(2,trunc(iw*{f}/2)*2)':'max(2,trunc(ih*{f}/2)*2)':flags=lanczos")
+        }
+    }
+}
+
 /// Build the FFmpeg arguments for Squeeze's MP4 converter.
-fn build_args(input: &str, output: &str, quality: u8) -> Vec<String> {
+fn build_args(input: &str, output: &str, quality: u8, resolution: &Resolution) -> Vec<String> {
     let crf = quality_to_crf(quality);
     vec![
         "-i".into(),
@@ -70,7 +117,7 @@ fn build_args(input: &str, output: &str, quality: u8) -> Vec<String> {
         "-pix_fmt".into(),
         "yuv420p".into(),
         "-vf".into(),
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
+        scale_filter(resolution),
         // Audio: AAC 64 kbps — sufficient for screen recording/voice content
         "-c:a".into(),
         "aac".into(),
@@ -270,8 +317,10 @@ async fn convert_file(
     input_path: String,
     output_path: String,
     quality: u8,
+    resolution: Option<Resolution>,
 ) -> Result<(), String> {
-    let args = build_args(&input_path, &output_path, quality);
+    let resolution = resolution.unwrap_or(Resolution::Original);
+    let args = build_args(&input_path, &output_path, quality, &resolution);
 
     let (mut rx, child) = app
         .shell()
@@ -881,6 +930,56 @@ mod tests {
         // a a b b b a → keep first of each run: keep 0, drop 1, keep 2, drop 3,4, keep 5.
         let keep = compute_keep(&[1, 1, 2, 2, 2, 1], true, None);
         assert_eq!(keep, vec![true, false, true, false, false, true]);
+    }
+
+    // ── Video resolution ──────────────────────────────────────────────────────
+
+    fn vf(args: &[String]) -> &str {
+        let i = args.iter().position(|a| a == "-vf").expect("-vf present");
+        &args[i + 1]
+    }
+
+    #[test]
+    fn original_keeps_even_source_size() {
+        let args = build_args("in.mov", "out.mp4", 75, &Resolution::Original);
+        assert_eq!(vf(&args), "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    }
+
+    #[test]
+    fn height_targets_shorter_side() {
+        assert_eq!(
+            scale_filter(&Resolution::Height { value: 720 }),
+            "scale='if(gte(iw,ih),-2,720)':'if(gte(iw,ih),720,-2)':flags=lanczos"
+        );
+        // Odd values round down to even; out-of-range values clamp.
+        assert!(scale_filter(&Resolution::Height { value: 721 }).contains(",720)"));
+        assert!(scale_filter(&Resolution::Height { value: 1 }).contains(",16)"));
+        assert!(scale_filter(&Resolution::Height { value: 99_999 }).contains(",8640)"));
+    }
+
+    #[test]
+    fn percent_scales_both_sides() {
+        assert_eq!(
+            scale_filter(&Resolution::Percent { value: 50.0 }),
+            "scale='max(2,trunc(iw*0.5000/2)*2)':'max(2,trunc(ih*0.5000/2)*2)':flags=lanczos"
+        );
+        assert!(scale_filter(&Resolution::Percent { value: 200.0 }).contains("iw*2.0000"));
+        assert!(scale_filter(&Resolution::Percent { value: 1000.0 }).contains("iw*4.0000"));
+        // 100% is the same as original.
+        assert_eq!(
+            scale_filter(&Resolution::Percent { value: 100.0 }),
+            scale_filter(&Resolution::Original)
+        );
+    }
+
+    #[test]
+    fn resolution_deserialises_from_frontend_shape() {
+        let r: Resolution = serde_json::from_str(r#"{"mode":"height","value":1080}"#).unwrap();
+        assert_eq!(r, Resolution::Height { value: 1080 });
+        let r: Resolution = serde_json::from_str(r#"{"mode":"percent","value":25}"#).unwrap();
+        assert_eq!(r, Resolution::Percent { value: 25.0 });
+        let r: Resolution = serde_json::from_str(r#"{"mode":"original"}"#).unwrap();
+        assert_eq!(r, Resolution::Original);
     }
 
     #[test]

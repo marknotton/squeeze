@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core"
 import type { MozJpegModule } from "./codecs/mozjpeg/mozjpeg_enc"
 import type { WebPModule } from "./codecs/webp/webp_enc"
 import type { AvifModule } from "./codecs/avif/avif_enc"
+import { resizeImageData } from "./resize"
+import { targetSize, type Resolution } from "./resolution"
 
 export type ImageFormat = "jpeg" | "webp" | "avif" | "png"
 
@@ -17,6 +19,8 @@ export interface CompressResult {
   path: string
   inputSize: number
   outputSize: number
+  width: number
+  height: number
 }
 
 // ── Lazy singleton encoder modules ────────────────────────────────────────────
@@ -168,16 +172,21 @@ function avifOpts(quality: number) {
  * quality meaning per format:
  *   jpeg / webp / avif → 0–100 (higher = better)
  *   png (OxiPNG)       → 0–6 effort level (higher = more compression)
+ *
+ * `resolution` resizes (up or down) before encoding, keeping the aspect ratio.
  */
 export async function compressImage(
   filePath: string,
   desiredPath: string,
   format: ImageFormat,
   quality: number,
+  resolution: Resolution = { mode: "original" },
 ): Promise<CompressResult> {
   const bytes = await invoke<number[]>("read_file_bytes", { path: filePath })
   const inputSize = bytes.length
-  const imageData = await decodeToImageData(bytes)
+  const decoded = await decodeToImageData(bytes)
+  const size = targetSize(decoded.width, decoded.height, resolution)
+  const imageData = resizeImageData(decoded, size.width, size.height)
 
   let encoded: Uint8Array | null = null
 
@@ -206,5 +215,5 @@ export async function compressImage(
     data: Array.from(encoded),
   })
 
-  return { path, inputSize, outputSize }
+  return { path, inputSize, outputSize, width: imageData.width, height: imageData.height }
 }
