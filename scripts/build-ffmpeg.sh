@@ -57,7 +57,7 @@ tar -xjf "$WORK_DIR/x264.tar.bz2" -C "$WORK_DIR"
 )
 
 # ── FFmpeg ──────────────────────────────────────────────────────────────────
-echo "Building FFmpeg $FFMPEG_VERSION…"
+echo "Building FFmpeg ${FFMPEG_VERSION}…"
 curl -fL --progress-bar "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" -o "$WORK_DIR/ffmpeg.tar.xz"
 tar -xJf "$WORK_DIR/ffmpeg.tar.xz" -C "$WORK_DIR"
 

@@ -48,7 +48,8 @@ if [ "$OS" = "Linux" ]; then
 
 elif [ "$OS" = "Darwin" ]; then
   # Prebuilt static macOS builds are ~75 MB, so build a slim one instead.
-  exec bash "$SCRIPT_DIR/build-ffmpeg.sh"
+  bash "$SCRIPT_DIR/build-ffmpeg.sh"
+  exit $?
 else
   echo "Unsupported OS: $OS" >&2
   exit 1
