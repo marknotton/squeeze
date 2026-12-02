@@ -8,6 +8,8 @@ import { getVersion } from "@tauri-apps/api/app"
 import logo from "./assets/logo.png"
 import { compressImage, FORMAT_EXT, type ImageFormat } from "./imageProcessor"
 import { ImageIcon, VideoIcon, GifIcon } from "./icons"
+import { DEFAULT_RESOLUTION, resolutionLabel, resolutionSlug, toResolution, type ResolutionSettings } from "./resolution"
+import { ResolutionFields } from "./ResolutionFields"
 
 // ── Job types ─────────────────────────────────────────────────────────────────
 
@@ -70,6 +72,7 @@ interface FileEntry {
   compressedSize?: number
   qualityUsed?: number
   formatUsed?: ImageFormat  // image job type only — captured at conversion time
+  sizeUsed?: string         // e.g. "720p", "50%" or "1920×1080"; unset when kept original
 }
 
 interface ProgressPayload { job_id: string; file_index: number; progress: number; current_time: number }
@@ -321,11 +324,19 @@ export default function App() {
   const [errorLog, setErrorLog]               = useState<ErrorLogEntry[]>([])
   const [globalQuality, setGlobalQuality]     = useState(75)
   const [format, setFormat]                   = useState<ImageFormat>("jpeg")
-  const [suffix, setSuffix]                   = useState("-compressed")
+  // null = not edited by hand yet, so the suffix follows the chosen size.
+  const [customSuffix, setCustomSuffix]       = useState<string | null>(null)
   const [gifOptions, setGifOptions]           = useState<GifSettings>(DEFAULT_GIF_SETTINGS)
+  const [resolution, setResolution]           = useState<ResolutionSettings>(DEFAULT_RESOLUTION)
   const [outputPreview, setOutputPreview]     = useState<Map<string, OutputPreview>>(new Map())
   const [overwriteConfirm, setOverwriteConfirm] = useState<number | null>(null)
   const [version, setVersion]                 = useState("")
+
+  // ── Suggested suffix ────────────────────────────────────────────────────────
+  // "-compressed" becomes "-480p-compressed" / "-50pct-compressed" while a size
+  // is set, until the user types their own suffix. GIF jobs have no Size option.
+  const sizeSlug = jobType === "video-to-gif" ? "" : resolutionSlug(toResolution(resolution))
+  const suffix = customSuffix ?? `${sizeSlug}-compressed`
 
   const pendingJobs = useRef<Map<string, (ok: boolean) => void>>(new Map())
   const cancelledJobs = useRef<Set<string>>(new Set())
@@ -487,7 +498,7 @@ export default function App() {
   function clearAll() { setFiles([]) }
 
   /** Back to the picker — clears the queue/errors for this session, but keeps
-   *  output dir / quality / suffix / GIF options since those are preferences, not job state. */
+   *  output dir / quality / resolution / suffix / GIF options since those are preferences, not job state. */
   function changeJobType() {
     setJobType(null)
     setFiles([])
@@ -527,6 +538,10 @@ export default function App() {
     cancelledJobs.current.clear()
 
     const pending = files.filter((f) => f.status === "pending")
+    // Captured once so every file in this run gets the same size, even if the
+    // controls are touched mid-batch.
+    const targetResolution = toResolution(resolution)
+    const targetLabel = resolutionLabel(targetResolution) ?? undefined
 
     for (const file of pending) {
       if (cancelRef.current) break
@@ -537,10 +552,12 @@ export default function App() {
         // ── Image: handled entirely in JS/WASM ─────────────────────────────
         setFiles((prev) => prev.map((f) => f.id === file.id ? { ...f, status: "converting", progress: 0, qualityUsed: globalQuality, formatUsed: format } : f))
         try {
-          const result = await compressImage(file.path, outputPath, format, globalQuality)
+          const result = await compressImage(file.path, outputPath, format, globalQuality, targetResolution)
+          // Images report the real output size; it's more useful than "50%".
+          const sizeUsed = targetLabel ? `${result.width}×${result.height}` : undefined
           setFiles((prev) => prev.map((f) =>
             f.id === file.id
-              ? { ...f, status: "done", progress: 1, outputPath: result.path, originalSize: result.inputSize, compressedSize: result.outputSize }
+              ? { ...f, status: "done", progress: 1, outputPath: result.path, originalSize: result.inputSize, compressedSize: result.outputSize, sizeUsed }
               : f
           ))
         } catch (err: unknown) {
@@ -581,13 +598,13 @@ export default function App() {
         // ── Video: handled by Rust/FFmpeg sidecar ──────────────────────────
         const originalSize = await invoke<number>("get_file_size", { path: file.path }).catch(() => 0)
         setFiles((prev) => prev.map((f) =>
-          f.id === file.id ? { ...f, status: "converting", progress: 0, originalSize, qualityUsed: globalQuality } : f
+          f.id === file.id ? { ...f, status: "converting", progress: 0, originalSize, qualityUsed: globalQuality, sizeUsed: targetLabel } : f
         ))
         jobNames.current.set(file.id, file.name)
         try {
           await new Promise<void>((resolve, reject) => {
             pendingJobs.current.set(file.id, (ok) => { ok ? resolve() : reject(new Error("conversion failed")) })
-            invoke("convert_file", { jobId: file.id, fileIndex: files.indexOf(file), inputPath: file.path, outputPath, quality: globalQuality })
+            invoke("convert_file", { jobId: file.id, fileIndex: files.indexOf(file), inputPath: file.path, outputPath, quality: globalQuality, resolution: targetResolution })
               .catch((err: unknown) => {
                 setFiles((prev) => prev.map((f) => f.id === file.id ? { ...f, status: "error", error: String(err) } : f))
                 pendingJobs.current.delete(file.id)
@@ -746,6 +763,11 @@ export default function App() {
                   </div>
                 )}
 
+                {jobType !== "video-to-gif" && (
+                  <ResolutionFields value={resolution} disabled={converting}
+                    onChange={(patch) => setResolution((prev) => ({ ...prev, ...patch }))} />
+                )}
+
                 {jobType === "video-to-gif" && (
                   <GifOptionsFields options={gifOptions} disabled={converting}
                     onChange={(patch) => setGifOptions((prev) => ({ ...prev, ...patch }))} />
@@ -761,7 +783,7 @@ export default function App() {
                       disabled={converting}
                       placeholder="(none)"
                       aria-describedby="suffix-desc"
-                      onChange={(e) => setSuffix(e.target.value)}
+                      onChange={(e) => setCustomSuffix(e.target.value)}
                     />
                   </div>
                   <span id="suffix-desc" className="options-field-desc">
@@ -880,7 +902,11 @@ export default function App() {
                               })()}
 
                               {f.qualityUsed != null && (
-                                <span className="quality-used-tag">{f.qualityUsed}%</span>
+                                <span className="quality-used-tag" title="Quality">{f.qualityUsed}%</span>
+                              )}
+
+                              {f.sizeUsed && (
+                                <span className="quality-used-tag" title="Output size">{f.sizeUsed}</span>
                               )}
 
                               <div className="qitem-footer-spacer" />
