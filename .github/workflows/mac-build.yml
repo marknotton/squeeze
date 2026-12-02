@@ -2,12 +2,18 @@
 # built without a Mac (e.g. from the NAS: `gh workflow run mac-build.yml`).
 # Runs only on demand or for a v* tag: Mac minutes are limited on private repos.
 # Pushing a v* tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) also
-# publishes a GitHub release with the .dmg and .zip attached.
+# publishes a GitHub release with the .dmg and .zip attached. So does running
+# it by hand with "release" ticked, which creates the tag for you.
 # Download an on-demand build on a Mac with: nas-app get squeeze
 name: Mac build
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a GitHub release (tags v<package.json version> on this commit)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -86,11 +92,17 @@ jobs:
           retention-days: 14
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist-release/* \
-            --title "Squeeze $GITHUB_REF_NAME" \
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          gh release create "$TAG" dist-release/* \
+            --target "$GITHUB_SHA" \
+            --title "Squeeze $TAG" \
             --notes-file .github/release-notes.md \
             --generate-notes
