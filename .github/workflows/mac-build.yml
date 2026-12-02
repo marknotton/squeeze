@@ -46,13 +46,37 @@ jobs:
           YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
         run: corepack enable && yarn install
 
-      - name: Fetch bundled tools
-        run: yarn setup
+      # Building the slim FFmpeg takes a few minutes, so reuse it until the
+      # build script changes.
+      - uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries/ffmpeg-aarch64-apple-darwin
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
 
-      # The app ships these binaries, so log what they are. An x86_64 ffmpeg
-      # still runs on Apple Silicon, but only with Rosetta installed.
+      - name: Fetch bundled tools
+        run: |
+          command -v pkg-config || brew install pkgconf
+          yarn setup
+
+      # Log what the app ships, and make sure ffmpeg only links system
+      # libraries and can do the two jobs Squeeze gives it.
       - name: Check bundled tools
-        run: file src-tauri/binaries/*
+        run: |
+          ls -la src-tauri/binaries
+          file src-tauri/binaries/*
+          FF=src-tauri/binaries/ffmpeg-aarch64-apple-darwin
+          otool -L "$FF"
+          if otool -L "$FF" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/)'; then
+            echo "::error::ffmpeg links a non-system library"
+            exit 1
+          fi
+          T=$(mktemp -d)
+          "$FF" -hide_banner -f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -f lavfi -i sine=duration=2 \
+            -c:v libx264 -crf 28 -preset slow -tune animation -pix_fmt yuv420p \
+            -vf "scale='if(gte(iw,ih),-2,240)':'if(gte(iw,ih),240,-2)':flags=lanczos" \
+            -c:a aac -b:a 64k -ar 44100 -map_metadata -1 -f mp4 -movflags +faststart "$T/out.mp4"
+          "$FF" -hide_banner -i "$T/out.mp4" -vf "fps=10,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" "$T/out.gif"
+          ls -la "$T"
 
       - name: Check tag matches app version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -84,6 +108,9 @@ jobs:
           ditto -c -k --keepParent "macos/Squeeze.app" "$GITHUB_WORKSPACE/dist-release/Squeeze_${VERSION}_aarch64.app.zip"
           cp dmg/*.dmg "$GITHUB_WORKSPACE/dist-release/"
           ls -la "$GITHUB_WORKSPACE/dist-release"
+          du -sh macos/Squeeze.app
+          codesign --verify --deep --strict --verbose=2 macos/Squeeze.app
+          codesign -dv macos/Squeeze.app 2>&1 | grep -E 'Signature|Identifier'
 
       - uses: actions/upload-artifact@v4
         with:
