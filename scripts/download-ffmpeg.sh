@@ -47,11 +47,36 @@ if [ "$OS" = "Linux" ]; then
   cp "$TMP_DIR/$INNER_PATH" "$DEST"
 
 elif [ "$OS" = "Darwin" ]; then
-  URL="https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip"
+  # Static macOS builds, tried in order. martin-riedl.de has native arm64 and
+  # x86_64 builds; evermeet.cx (Intel only) is kept as a last resort.
+  if [ "$ARCH" = "arm64" ]; then
+    URLS=("https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip")
+  else
+    URLS=("https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip")
+  fi
+  URLS+=("https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip")
+
   ARCHIVE="$TMP_DIR/ffmpeg.zip"
-  curl -fL --progress-bar "$URL" -o "$ARCHIVE"
-  unzip -q "$ARCHIVE" -d "$TMP_DIR"
-  cp "$TMP_DIR/ffmpeg" "$DEST"
+  FOUND=""
+  for URL in "${URLS[@]}"; do
+    echo "Trying $URL"
+    if curl -fL --progress-bar "$URL" -o "$ARCHIVE"; then
+      mkdir -p "$TMP_DIR/unzipped"
+      unzip -qo "$ARCHIVE" -d "$TMP_DIR/unzipped"
+      FOUND=$(find "$TMP_DIR/unzipped" -type f -name ffmpeg | head -n 1)
+      [ -n "$FOUND" ] && break
+    fi
+  done
+  if [ -z "$FOUND" ]; then
+    echo "Error: couldn't download FFmpeg from any source." >&2
+    exit 1
+  fi
+  cp "$FOUND" "$DEST"
+
+  # An Intel-only binary still runs on Apple Silicon, but only with Rosetta.
+  if [ "$ARCH" = "arm64" ] && ! lipo -archs "$DEST" 2>/dev/null | grep -q arm64; then
+    echo "Warning: FFmpeg is not a native arm64 build ($(lipo -archs "$DEST")). It will need Rosetta." >&2
+  fi
 else
   echo "Unsupported OS: $OS" >&2
   exit 1
