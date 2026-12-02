@@ -66,7 +66,7 @@ join() { local IFS=","; echo "$*"; }
 DECODERS=(
   h264 hevc vp8 vp9 mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video
   h263 flv wmv1 wmv2 wmv3 vc1 theora prores mjpeg dnxhd rv10 rv20 rv30 rv40
-  svq1 svq3 gif png
+  svq1 svq3 gif png wrapped_avframe
   aac aac_latm mp1 mp2 mp3 mp3float ac3 eac3 opus vorbis flac alac wmav1 wmav2
   wmapro cook dca amrnb amrwb "pcm*" "adpcm*"
 )
