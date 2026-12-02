@@ -1,7 +1,9 @@
 # Builds the macOS app (Apple Silicon) on GitHub's Mac runners, so it can be
 # built without a Mac (e.g. from the NAS: `gh workflow run mac-build.yml`).
 # Runs only on demand or for a v* tag: Mac minutes are limited on private repos.
-# Download the result on a Mac with: nas-app get squeeze
+# Pushing a v* tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) also
+# publishes a GitHub release with the .dmg and .zip attached.
+# Download an on-demand build on a Mac with: nas-app get squeeze
 name: Mac build
 
 on:
@@ -13,13 +15,13 @@ concurrency:
   group: mac-build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +43,20 @@ jobs:
       - name: Fetch bundled tools
         run: yarn setup
 
+      # The app ships these binaries, so log what they are. An x86_64 ffmpeg
+      # still runs on Apple Silicon, but only with Rosetta installed.
+      - name: Check bundled tools
+        run: file src-tauri/binaries/*
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME#v}" != "$APP_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $APP_VERSION"
+            exit 1
+          fi
+
       # Updater bundles need the private signing key. Without the
       # TAURI_SIGNING_PRIVATE_KEY secret, build a plain (unsigned-update) app.
       - name: Build app
@@ -49,18 +65,32 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npx tauri build --bundles app
+            npx tauri build --bundles app,dmg
           else
-            npx tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+            npx tauri build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
           fi
 
-      - name: Zip app
+      - name: Package app
         run: |
-          cd src-tauri/target/release/bundle/macos
-          ditto -c -k --keepParent "Squeeze.app" "$GITHUB_WORKSPACE/squeeze-mac.zip"
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p dist-release
+          cd src-tauri/target/release/bundle
+          ditto -c -k --keepParent "macos/Squeeze.app" "$GITHUB_WORKSPACE/dist-release/Squeeze_${VERSION}_aarch64.app.zip"
+          cp dmg/*.dmg "$GITHUB_WORKSPACE/dist-release/"
+          ls -la "$GITHUB_WORKSPACE/dist-release"
 
       - uses: actions/upload-artifact@v4
         with:
           name: squeeze-mac
-          path: squeeze-mac.zip
+          path: dist-release/*
           retention-days: 14
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist-release/* \
+            --title "Squeeze $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md \
+            --generate-notes
