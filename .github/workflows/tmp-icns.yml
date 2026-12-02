@@ -1,0 +1,16 @@
+# Temporary: builds icon.icns with iconutil so it can be committed. Removed after use.
+name: Make icns (temporary)
+on:
+  push:
+    branches: ["claude/project-thread-dv6txz"]
+    paths: [".github/workflows/tmp-icns.yml", "scripts/make-icns.sh"]
+jobs:
+  icns:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/make-icns.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icns
+          path: src-tauri/icons/icon.icns
